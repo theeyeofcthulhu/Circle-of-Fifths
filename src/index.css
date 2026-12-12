@@ -1,0 +1,22 @@
+@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Manrope:wght@400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  font-family: 'Manrope', sans-serif;
+}
+
+h1,
+h2 {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+}
+
+body {
+  margin: 0;
+  background-color: #282c34;
+  color: #f1f5f9;
+  -webkit-font-smoothing: antialiased;
+}
