@@ -175,6 +175,11 @@ export interface HighlightedChordInfo {
   roman: string;
 }
 
+function getRomanDegree(roman: string): number {
+  const numeral = roman.replace(/^[b#]/, '').replace(/°$/, '').toLowerCase();
+  return ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii'].indexOf(numeral);
+}
+
 export function getHighlightedChords(
   overlayStep: number,
   highlighterStep: number
@@ -193,11 +198,13 @@ export function getHighlightedChords(
     { slice: center, ring: 'dim' },
   ];
 
-  return targets.map(({ slice, ring }) => {
-    const cell = getChordCell(slice, ring);
-    const roman = getRomanNumeralForCell(slice, ring, overlayStep);
-    return { cell, roman };
-  });
+  return targets
+    .map(({ slice, ring }) => {
+      const cell = getChordCell(slice, ring);
+      const roman = getRomanNumeralForCell(slice, ring, overlayStep);
+      return { cell, roman };
+    })
+    .sort((a, b) => getRomanDegree(a.roman) - getRomanDegree(b.roman));
 }
 
 export function getActiveKeyAndMode(overlayStep: number, highlighterStep: number) {
