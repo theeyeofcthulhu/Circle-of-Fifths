@@ -140,14 +140,15 @@ export const CircleWheel: React.FC<CircleWheelProps> = ({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [hoverHint, setHoverHint] = useState<string | null>(null);
 
-  const prevMouseAngleRef = useRef<number>(0);
+  const prevPointerAngleRef = useRef<number>(0);
   const startPartAngleRef = useRef<number>(0);
   const accumulatedDeltaRef = useRef<number>(0);
+  const activePointerIdRef = useRef<number | null>(null);
 
   const overlayStep = normalizeStep(Math.round(overlayAngle / 30));
   const highlighterStep = normalizeStep(Math.round(highlighterAngle / 30));
 
-  const getMouseAngleDeg = useCallback((clientX: number, clientY: number): number => {
+  const getPointerAngleDeg = useCallback((clientX: number, clientY: number): number => {
     const svg = svgRef.current;
     if (!svg) return 0;
     const rect = svg.getBoundingClientRect();
@@ -159,24 +160,27 @@ export const CircleWheel: React.FC<CircleWheelProps> = ({
     return (Math.atan2(dy, dx) * 180) / Math.PI + 90;
   }, []);
 
-  const pickUpPart = (part: MovablePart, e: React.MouseEvent) => {
+  const pickUpPart = (part: MovablePart, e: React.PointerEvent) => {
+    if (grabbedPart) return;
     e.stopPropagation();
-    const initialMouseAngle = getMouseAngleDeg(e.clientX, e.clientY);
-    prevMouseAngleRef.current = initialMouseAngle;
+    e.preventDefault();
+    activePointerIdRef.current = e.pointerId;
+    const initialPointerAngle = getPointerAngleDeg(e.clientX, e.clientY);
+    prevPointerAngleRef.current = initialPointerAngle;
     accumulatedDeltaRef.current = 0;
     startPartAngleRef.current = part === 'overlay' ? overlayAngle : highlighterAngle;
     onGrabbedPartChange(part);
   };
 
-  const handleFollowMouseMove = useCallback(
-    (e: React.MouseEvent) => {
-      if (!grabbedPart) return;
-      const nextAngle = getMouseAngleDeg(e.clientX, e.clientY);
-      let delta = nextAngle - prevMouseAngleRef.current;
+  const handleFollowPointerMove = useCallback(
+    (e: PointerEvent) => {
+      if (!grabbedPart || e.pointerId !== activePointerIdRef.current) return;
+      const nextAngle = getPointerAngleDeg(e.clientX, e.clientY);
+      let delta = nextAngle - prevPointerAngleRef.current;
       if (delta > 180) delta -= 360;
       if (delta < -180) delta += 360;
       accumulatedDeltaRef.current += delta;
-      prevMouseAngleRef.current = nextAngle;
+      prevPointerAngleRef.current = nextAngle;
 
       const updated = startPartAngleRef.current + accumulatedDeltaRef.current;
       if (grabbedPart === 'overlay') {
@@ -185,13 +189,13 @@ export const CircleWheel: React.FC<CircleWheelProps> = ({
         onHighlighterAngleChange(updated);
       }
     },
-    [grabbedPart, getMouseAngleDeg, onOverlayAngleChange, onHighlighterAngleChange]
+    [grabbedPart, getPointerAngleDeg, onOverlayAngleChange, onHighlighterAngleChange]
   );
 
-  const lockInPart = useCallback(
-    (e?: React.MouseEvent) => {
-      e?.stopPropagation();
-      if (!grabbedPart) return;
+  const dropPart = useCallback(
+    (e: PointerEvent) => {
+      if (!grabbedPart || e.pointerId !== activePointerIdRef.current) return;
+      activePointerIdRef.current = null;
       if (grabbedPart === 'overlay') {
         onOverlayAngleChange(Math.round(overlayAngle / 30) * 30);
       } else {
@@ -212,8 +216,12 @@ export const CircleWheel: React.FC<CircleWheelProps> = ({
   // Escape key cancels rotation back to starting angle
   useEffect(() => {
     if (!grabbedPart) return;
+    window.addEventListener('pointermove', handleFollowPointerMove);
+    window.addEventListener('pointerup', dropPart);
+    window.addEventListener('pointercancel', dropPart);
     const handleKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
+        activePointerIdRef.current = null;
         if (grabbedPart === 'overlay') {
           onOverlayAngleChange(startPartAngleRef.current);
         } else {
@@ -223,8 +231,13 @@ export const CircleWheel: React.FC<CircleWheelProps> = ({
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [grabbedPart, onOverlayAngleChange, onHighlighterAngleChange, onGrabbedPartChange]);
+    return () => {
+      window.removeEventListener('pointermove', handleFollowPointerMove);
+      window.removeEventListener('pointerup', dropPart);
+      window.removeEventListener('pointercancel', dropPart);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [grabbedPart, handleFollowPointerMove, dropPart, onOverlayAngleChange, onHighlighterAngleChange, onGrabbedPartChange]);
 
   const snapPreviewAngle =
     grabbedPart === 'overlay'
@@ -235,20 +248,10 @@ export const CircleWheel: React.FC<CircleWheelProps> = ({
 
   return (
     <div className="relative flex w-full max-w-[600px] flex-col items-center select-none">
-      {/* Full-viewport capture backdrop when a movable part is picked up */}
-      {grabbedPart && (
-        <div
-          className="fixed inset-0 z-50 cursor-grabbing"
-          onMouseMove={handleFollowMouseMove}
-          onClick={lockInPart}
-          title="Click anywhere to lock in"
-        />
-      )}
-
       <svg
         ref={svgRef}
         viewBox="0 0 800 800"
-        className="w-full max-w-[600px] aspect-square drop-shadow-[0_24px_48px_rgba(0,0,0,0.45)]"
+        className="w-full max-w-[600px] aspect-square touch-none drop-shadow-[0_24px_48px_rgba(0,0,0,0.45)]"
       >
         <defs>
           <radialGradient id="hubGradient" cx="45%" cy="40%" r="65%">
@@ -519,10 +522,10 @@ export const CircleWheel: React.FC<CircleWheelProps> = ({
         >
           {/* Outer Mode Ring */}
           <g
-            onClick={(e) => pickUpPart('overlay', e)}
+            onPointerDown={(e) => pickUpPart('overlay', e)}
             onMouseEnter={() => {
               if (!grabbedPart) {
-                setHoverHint('Click Mode Ring to rotate key & Roman numerals');
+                setHoverHint('Press and drag Mode Ring to rotate key & Roman numerals');
               }
             }}
             onMouseLeave={() => setHoverHint(null)}
@@ -617,10 +620,10 @@ export const CircleWheel: React.FC<CircleWheelProps> = ({
               return (
                 <g
                   key={`roman-${slot.offset}-${ring}`}
-                  onClick={(e) => pickUpPart('overlay', e)}
+                  onPointerDown={(e) => pickUpPart('overlay', e)}
                   onMouseEnter={() => {
                     if (!grabbedPart) {
-                      setHoverHint('Click Roman numerals or Mode Ring to rotate key');
+                      setHoverHint('Press and drag Roman numerals or Mode Ring to rotate key');
                     }
                   }}
                   onMouseLeave={() => setHoverHint(null)}
@@ -686,10 +689,10 @@ export const CircleWheel: React.FC<CircleWheelProps> = ({
             strokeWidth="20"
             strokeLinejoin="round"
             pointerEvents="stroke"
-            onClick={(e) => pickUpPart('highlighter', e)}
+            onPointerDown={(e) => pickUpPart('highlighter', e)}
             onMouseEnter={() => {
               if (!grabbedPart) {
-                setHoverHint('Click the 7-Chord Highlighter frame to move across modes');
+                setHoverHint('Press and drag the 7-Chord Highlighter frame to move across modes');
               }
             }}
             onMouseLeave={() => setHoverHint(null)}
@@ -698,10 +701,10 @@ export const CircleWheel: React.FC<CircleWheelProps> = ({
 
           {/* Subtle top grab tab on the outer tip of the 7-chord highlighter */}
           <g
-            onClick={(e) => pickUpPart('highlighter', e)}
+            onPointerDown={(e) => pickUpPart('highlighter', e)}
             onMouseEnter={() => {
               if (!grabbedPart) {
-                setHoverHint('Click to move the 7-Chord Key Highlighter');
+                setHoverHint('Press and drag to move the 7-Chord Key Highlighter');
               }
             }}
             onMouseLeave={() => setHoverHint(null)}
@@ -758,16 +761,16 @@ export const CircleWheel: React.FC<CircleWheelProps> = ({
       <div className="mt-3 h-6 flex items-center justify-center text-xs tracking-wide text-slate-300/90">
         {grabbedPart === 'overlay' ? (
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-500/20 text-blue-200 border border-blue-400/30 font-medium">
-            Rotating Mode Ring &amp; Roman Numerals — move mouse and click anywhere to lock in (Esc to cancel)
+            Dragging Mode Ring &amp; Roman Numerals — release to drop (Esc to cancel)
           </span>
         ) : grabbedPart === 'highlighter' ? (
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-500/20 text-blue-200 border border-blue-400/30 font-medium">
-            Moving 7-Chord Highlighter — move mouse and click anywhere to lock in (Esc to cancel)
+            Dragging 7-Chord Highlighter — release to drop (Esc to cancel)
           </span>
         ) : (
           <span className="text-slate-400">
             {hoverHint ??
-              'Click any chord to hear it · Click Mode Ring or 7-Chord frame to move, click again to lock in'}
+              'Click any chord to hear it · Click and drag the Mode Ring or 7-Chord frame to move'}
           </span>
         )}
       </div>
